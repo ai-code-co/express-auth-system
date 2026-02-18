@@ -3,14 +3,20 @@ const pool = require("../config/db");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const mg = require("../utils/mailgun");
+const logger = require("../utils/logger");
 
 // sign up
 
 exports.signup = async (req, res) => {
+  const ipAddress = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
+
   try {
     const { email, password } = req.body;
 
+    logger.info({ email, ip: ipAddress }, "Signup attempt started");
+
     if (!email || !password) {
+      logger.warn({ email, ip: ipAddress }, "Signup failed - invalid input");
       return res.status(400).json({ error: "Invalid input" });
     }
 
@@ -21,6 +27,10 @@ exports.signup = async (req, res) => {
     );
 
     if (userExists.rows.length > 0) {
+      logger.warn(
+        { email, ip: ipAddress },
+        "Signup failed - email already exists",
+      );
       return res.status(400).json({ error: "Invalid credentials" });
     }
 
@@ -66,11 +76,23 @@ exports.signup = async (req, res) => {
       text: `Welcome! Please verify your account by clicking the link below:\n\n${verificationLink}\n\nThis link expires in 24 hours.`,
     });
 
+    logger.info({ userId, email }, "Verification email sent");
+
+    logger.info(
+      { userId, email, ip: ipAddress },
+      "Signup successful - user created",
+    );
     res.status(201).json({
       message: "Account created. Please verify your email.",
     });
   } catch (err) {
-    console.error(err);
+    logger.error(
+      {
+        message: err.message,
+        stack: err.stack,
+      },
+      "Signup controller error",
+    );
     res.status(500).json({ error: "Server error" });
   }
 };
@@ -79,6 +101,8 @@ exports.signup = async (req, res) => {
 exports.signin = async (req, res) => {
   try {
     const { email, password } = req.body;
+
+    logger.info({ email, ip: req.ip }, "Signin attempt started");
 
     if (!email || !password) {
       return res.status(400).json({ error: "Email and password are required" });
@@ -91,6 +115,7 @@ exports.signin = async (req, res) => {
     );
 
     if (userResult.rows.length === 0) {
+      logger.warn({ email, ip: req.ip }, "Signin failed - user not found");
       return res.status(401).json({ error: "Invalid credentials" });
     }
 
@@ -98,6 +123,10 @@ exports.signin = async (req, res) => {
 
     // Check if account is locked
     if (user.locked_until && new Date(user.locked_until) > new Date()) {
+      logger.warn(
+        { userId: user.id, ip: req.ip },
+        "Signin blocked - account locked",
+      );
       return res.status(403).json({
         error: "Account is locked. Try again later.",
       });
@@ -106,9 +135,18 @@ exports.signin = async (req, res) => {
     // Compare password
     const validPassword = await bcrypt.compare(password, user.password_hash);
     if (!validPassword) {
+      logger.warn(
+        { userId: user.id, ip: req.ip },
+        "Signin failed - invalid password",
+      );
       const newAttempts = user.failed_login_attempts + 1;
 
       if (newAttempts >= 5) {
+        logger.error(
+          { userId: user.id, ip: req.ip, attempts: newAttempts },
+          "Account locked due to too many failed attempts",
+        );
+
         await pool.query(
           `UPDATE users
        SET failed_login_attempts = $1,
@@ -135,6 +173,10 @@ exports.signin = async (req, res) => {
 
     // Block unverified or inactive users
     if (user.status !== "active" || !user.email_verified) {
+      logger.warn(
+        { userId: user.id, ip: req.ip },
+        "Signin blocked - inactive or unverified account",
+      );
       return res.status(401).json({ error: "Invalid credentials" });
     }
 
@@ -166,7 +208,7 @@ exports.signin = async (req, res) => {
     const isNewDevice = previousLogin.rows.length === 0;
 
     if (isNewDevice) {
-      console.log("New device detected for user:", user.email);
+      logger.info({ userId: user.id, ip: ipAddress }, "New device detected");
     }
 
     // storing login activity to db table
@@ -219,9 +261,10 @@ exports.signin = async (req, res) => {
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
+    logger.info({ userId: user.id, ip: ipAddress }, "Signin successful");
     res.json({ message: "Signin successful" });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Signin controller error");
     res.status(500).json({ error: "Server error" });
   }
 };
@@ -343,10 +386,15 @@ exports.testEmail = async (req, res) => {
 
 // forgot password
 exports.forgotPassword = async (req, res) => {
+  const ipAddress = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
+
   try {
     const { email } = req.body;
 
+    logger.info({ email, ip: ipAddress }, "Password reset requested");
+
     if (!email) {
+      logger.warn({ ip: ipAddress }, "Password reset failed - email missing");
       return res.status(400).json({ error: "Email is required" });
     }
 
@@ -358,6 +406,10 @@ exports.forgotPassword = async (req, res) => {
 
     // if user email does not exist
     if (userResult.rows.length === 0) {
+      logger.warn(
+        { email, ip: ipAddress },
+        "Password reset requested for non-existent email",
+      );
       return res.json({
         message: "If the email exists, a reset link has been sent.",
       });
@@ -384,6 +436,11 @@ exports.forgotPassword = async (req, res) => {
       [user.id, tokenHash, expiresAt],
     );
 
+    logger.info(
+      { userId: user.id, ip: ipAddress },
+      "Password reset token generated",
+    );
+
     // Create reset link
     // const resetLink = `http://localhost:5000/api/auth/reset-password?token=${resetToken}`;
     const resetLink = `http://localhost:5000/reset-password.html?token=${resetToken}`;
@@ -396,21 +453,34 @@ exports.forgotPassword = async (req, res) => {
       text: `You requested a password reset.\n\nClick the link below to reset your password:\n\n${resetLink}\n\nThis link expires in 30 minutes.\n\nIf you did not request this, ignore this email.`,
     });
 
+    logger.info({ userId: user.id }, "Password reset email sent");
+
     res.json({
       message: "If the email exists, a reset link has been sent.",
     });
   } catch (err) {
-    console.error(err);
+    logger.error(
+      {
+        message: err.message,
+        stack: err.stack,
+      },
+      "Forgot password controller error",
+    );
     res.status(500).json({ error: "Server error" });
   }
 };
 
 // reset password
 exports.resetPassword = async (req, res) => {
+  const ipAddress = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
+
   try {
     const { token, newPassword } = req.body;
 
+    logger.info({ ip: ipAddress }, "Password reset attempt started");
+
     if (!token || !newPassword) {
+      logger.warn({ ip: ipAddress }, "Password reset failed - invalid input");
       return res.status(400).json({ error: "Invalid input" });
     }
 
@@ -434,6 +504,10 @@ exports.resetPassword = async (req, res) => {
       await pool.query("DELETE FROM password_resets WHERE id = $1", [
         resetRecord.id,
       ]);
+      logger.warn(
+        { userId: resetRecord.user_id, ip: ipAddress },
+        "Password reset failed - token expired",
+      );
       return res.status(400).json({ error: "Token expired" });
     }
 
@@ -459,9 +533,20 @@ exports.resetPassword = async (req, res) => {
       resetRecord.user_id,
     ]);
 
+    logger.info(
+      { userId: resetRecord.user_id, ip: ipAddress },
+      "Password successfully reset",
+    );
     res.json({ message: "Password reset successful. Please login again." });
   } catch (err) {
-    console.error(err);
+    logger.error(
+      {
+        message: err.message,
+        stack: err.stack,
+      },
+      "Reset password controller error",
+    );
+
     res.status(500).json({ error: "Server error" });
   }
 };
