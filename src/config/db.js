@@ -1,4 +1,5 @@
 const { Pool } = require("pg");
+const logger = require("../utils/logger");
 require("dotenv").config();
 
 const pool = new Pool({
@@ -6,11 +7,13 @@ const pool = new Pool({
 });
 
 pool.on("connect", () => {
-  console.log("Connected to PostgreSQL");
+  // console.log("Connected to PostgreSQL");
+  logger.info("PostgreSQL pool initialized");
 });
 
 pool.on("error", (err) => {
-  console.error("Unexpected error on idle client", err);
+  // console.error("Unexpected error on idle client", err);
+  logger.error({ err }, "Unexpected error on idle PostgreSQL client");
   process.exit(1);
 });
 

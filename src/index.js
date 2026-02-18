@@ -7,6 +7,7 @@ const app = express();
 const path = require("path");
 const helmet = require("helmet");
 const csrfProtection = require("./middlewares/csrf");
+const logger = require("./utils/logger");
 app.use(express.static(path.join(__dirname, "../public")));
 
 app.use(helmet()); // automatically adds all browser level security headers correctly. (done before https and csrf)
@@ -54,6 +55,18 @@ app.use((err, req, res, next) => {
   next(err);
 });
 
+// db connection logger
+(async () => {
+  try {
+    await pool.query("SELECT 1");
+    logger.info("Database connected successfully");
+  } catch (err) {
+    logger.error({ err }, "Database connection failed");
+    process.exit(1);
+  }
+})();
+
 app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+  // console.log(`Server running on port ${PORT}`);
+  logger.info({ port: PORT }, "Server started successfully");
 });
