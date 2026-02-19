@@ -29,7 +29,8 @@ router.get("/me", protect, (req, res) => {
   });
 });
 
-router.post("/logout", csrfProtection, logout);
+// router.post("/logout", csrfProtection, logout);
+router.post("/logout", logout);
 
 router.get("/verify-email", verifyEmail);
 
