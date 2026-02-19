@@ -6,7 +6,6 @@ const mg = require("../utils/mailgun");
 const logger = require("../utils/logger");
 
 // sign up
-
 exports.signup = async (req, res) => {
   const ipAddress = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
 
